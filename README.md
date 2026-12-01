@@ -13,7 +13,8 @@ Authors: Sai Abhinav (measurements) and Nikhil (modelling, analysis and report).
 | `Implementation Plan.md` | the project plan: model formulas, deliverables, workstreams |
 | `energy-roofline/` | benchmarks, data, analysis code; see its [README](energy-roofline/README.md) |
 | `energy-roofline/report/report.md` (`.pdf`, `.html`) | the report |
-| `energy-roofline/report/slides/index.html` | the slide deck |
+| `energy-roofline/report/slides/presentation.pdf` (`.tex`) | final presentation (Beamer; Survey → Setup → Results). Build: `latexmk -pdf presentation.tex` |
+| `energy-roofline/report/slides/index.html` | earlier HTML slide deck |
 | `energy-roofline/report/viva_guide.md` | viva study guide: derivations, 62 Q&As, pros and cons, open questions, cheat sheet |
 | `OPUS_TASK.md` | the plan used to produce the viva guide |
 
