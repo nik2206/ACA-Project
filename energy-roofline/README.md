@@ -137,10 +137,11 @@ break the model's assumption of a constant cost per operation. Therefore:
 
 ## Analysis and report (Workstream B)
 
-Requirements: Python 3 with numpy and matplotlib only (no scipy/pandas). The PDF build uses
-google-chrome/chromium in headless mode (pandoc is not needed). If neither is installed,
-`build_pdf.py` still writes `report.html`; print it to PDF from any Chromium-based browser, e.g.
-`brave-browser --headless=new --no-pdf-header-footer --print-to-pdf=report/report.pdf report/report.html`.
+Requirements: Python 3 with numpy and matplotlib only (no scipy/pandas).
+
+The report is `report/report.md`. To get a PDF of it, run `python3 report/build_pdf.py`: it writes
+`report/report.html`, and also `report/report.pdf` if google-chrome or chromium is installed (pandoc is
+not needed). Both files are generated, so they are not committed.
 
 ```bash
 H=data/sai-Victus-by-HP-Gaming-Laptop-15-fa1xxx
@@ -155,9 +156,7 @@ python3 compare.py report/figures/turbo_on/summary.json report/figures/turbo_on_
         --labels "run 1" "run 2" --out report/figures/repeatability
 # DRAM energy sensitivity figure + table (needs the two summary.json files above)
 python3 report/dram_sensitivity.py
-# viva what-ifs X1-X3 (pi0 sweep, power-cap what-if, greenup + EDP) -> report/figures/viva/
-python3 report/viva_extras.py
-# report PDF
+# optional: render report.md to HTML/PDF
 python3 report/build_pdf.py
 # regression test of the fitting code (planted parameters, corrupted+flagged rows)
 python3 make_fake_data.py --out /tmp/fake --check
@@ -167,13 +166,9 @@ python3 make_fake_data.py --out /tmp/fake --check
 model and real kernels), fig4 per-level energy/bandwidth, fig5 arch lines by data location,
 fig6 thread scaling, fig7 naive vs tiled matmul, fig8 energy breakdown, fig9 model vs measured.
 
-`report/viva_guide.md` is the viva study guide: both papers derived from first principles, the papers'
-figures mapped to ours, 62 evaluator questions with answers, pros and cons, the papers' open questions,
-and a one-page cheat sheet.
-
 ### Open points and caveats in the analysis
 
-These are judgement calls or uncertainties in the modelling. Check them before the viva.
+These are judgement calls or uncertainties in the modelling.
 
 - **Per-level (cache) energies use a relative-error-weighted fit.** With an unweighted fit, the
   high-K points dominate and a 1% error in eps_flop swamps the small cache cost. On the fake data
@@ -200,18 +195,12 @@ These are judgement calls or uncertainties in the modelling. Check them before t
   corner sit 14-15% below the roof in run 1, 8-11% in run 2 and 19% with turbo off (notes:
   14-27%). In run 2 the fastest thread count at I = 4 is 12, not 8 (a near-tie).
 
-### Viewing the slide deck
+## Slides
 
-`report/slides/index.html` is a single self-contained HTML file. It loads its fonts from Google
-Fonts and its figures from `report/figures/`, so keep the folder structure intact.
+`report/slides/presentation.tex` is the final presentation (Beamer), and `presentation.pdf` is its
+compiled output. It takes its figures from `report/figures/`, so keep the folder structure intact.
 
 ```bash
-xdg-open report/slides/index.html                  # default browser (Linux)
-brave-browser report/slides/index.html             # or name a browser directly
+cd report/slides
+latexmk -pdf presentation.tex
 ```
-
-Controls: Right/Left arrows, Space or Page Up/Down to move between slides, Home/End for the first
-and last slide; mouse wheel and swipe also work. Press F11 for full screen. `#8` at the end of the
-URL opens slide 8. Press **E** (or hover the top-left corner) to edit text in place. Edits are
-saved in that browser's localStorage only, not in the file. To get a PDF, print from a Chromium-based
-browser (Chrome, Brave) with landscape layout and no margins.

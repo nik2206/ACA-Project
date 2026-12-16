@@ -48,23 +48,15 @@
     \textcolor{white}{\insertframenumber{} / \inserttotalframenumber}\hspace*{2ex}
   \end{beamercolorbox}}\vskip0pt}
 
-% Title page laid out like the lecture: red course line, blue title, green affiliation
+% Title page laid out like the lecture: red course line, blue title, authors with roll numbers
 \setbeamertemplate{title page}{%
   \vfill
   \centering
   {\large\textcolor{lecred}{Advanced Computer Architecture}\par}
-  \vspace{0.9em}
-  {\normalsize (Final project presentation)\par}
-  \vspace{0.3em}
+  \vspace{1.4em}
   {\usebeamerfont{title}\usebeamercolor[fg]{title}\inserttitle\par}
-  \vspace{0.3em}
-  {\small\insertsubtitle\par}
-  \vspace{1.2em}
-  {\small (\insertdate)\par}
-  \vspace{1.2em}
+  \vspace{2em}
   {\bfseries\insertauthor\par}
-  \vspace{0.4em}
-  {\small\textcolor{lecgreen}{\insertinstitute}\par}
   \vfill}
 
 % Section divider: centred red text, as in the lecture's "Introduction to ..." slides
@@ -87,11 +79,20 @@
 
 \setlength{\leftmargini}{1.4em}
 
+% Speaker notes: \note{...} on each frame. Hidden in the normal build. To print them,
+% add \setbeameroption{show notes} (or show notes on second screen=right) before \begin{document}.
+
+% TODO: fill in the roll numbers
+\newcommand{\rollSai}{\textcolor{lecred}{ROLL-NO}}
+\newcommand{\rollNikhil}{\textcolor{lecred}{ROLL-NO}}
+
 \title[ACA: Energy roofline models]{Exploring Performance--Energy Trade-offs\\ Using Energy Roofline Models}
-\subtitle{measured and modelled on a hybrid Intel Core i5-13420H laptop CPU}
-\author[Sai Abhinav \& Nikhil]{Sai Abhinav \quad and \quad Nikhil}
-\institute{IIIT Hyderabad}
-\date[Dec 2026]{December 2026}
+\author[Sai Abhinav \& Nikhil]{%
+  \begin{tabular}{c@{\hspace{4em}}c}
+    Sai Abhinav & Nikhil \\
+    {2024102037} & {2024102039}
+  \end{tabular}}
+\date{}
 
 \begin{document}
 
@@ -104,107 +105,92 @@
 \begin{enumerate}\setlength{\itemsep}{0.9em}
   \item \textbf{Survey of the energy roofline model}
   \begin{itemize}
-    \item The time roofline, built up from one loop
-    \item The energy model: arch line, constant power, race-to-halt
-    \item Extensions (power cap, cache levels) and the model's assumptions
+    \item Time roofline
+    \item Energy model
+    \item Extensions (from paper 2)
   \end{itemize}
   \item \textbf{Experimental setup}
   \begin{itemize}
-    \item The machine, measuring energy with RAPL, kernels, experiments, fitting
+    \item Machine, kernels, experiments, method
   \end{itemize}
   \item \textbf{Results}
   \begin{itemize}
-    \item Fitted machine model, race-to-halt verdict, data reuse, threads
-    \item Main finding: turbo on vs turbo off; critique of the model
+    \item Fitted model and verdict, data reuse, threads
+    \item Turbo on vs turbo off, critique of the model
   \end{itemize}
 \end{enumerate}
-\end{frame}
-
-\begin{frame}{The question}
-\begin{itemize}\setlength{\itemsep}{1em}
-  \item Energy is now a first-class cost: battery life, heat, power limits, electricity bills.
-  \item Processors do not spend energy in proportion to time:
-  \begin{itemize}
-    \item they change clock and voltage on the fly (turbo / DVFS),
-    \item they burn a lot of power just by being switched on.
-  \end{itemize}
-  \item \textbf{Research question:} on a modern multicore CPU, does making code \alert{faster} also make it more \alert{energy-efficient}?
-  \item Tool: the \textbf{energy roofline model} of Choi, Bedard, Fowler, Vuduc (IPDPS 2013), with the extensions of Choi, Dukhan, Liu, Vuduc (IPDPS 2014).
-\end{itemize}
+\vspace{1em}
+% \begin{center}\keyidea{Question: on a modern multicore CPU, is faster code also more energy-efficient?}\end{center}
+% \note{
+% Why the question matters: energy is now a first-class cost (battery, heat, power limits).
+% Processors do not spend energy in proportion to time: they change clock and voltage on the fly
+% (turbo / DVFS) and draw a lot of power just by being switched on.\\
+% Tool: energy roofline model, paper 1 = Choi, Bedard, Fowler, Vuduc (IPDPS 2013);
+% paper 2 = Choi, Dukhan, Liu, Vuduc (IPDPS 2014).\\
+% Part I details: time roofline built from one loop; energy model = arch line, constant power, race-to-halt;
+% extensions = power cap, cache-level energy; then the model's assumptions.
+% }
 \end{frame}
 
 % =====================================================================
 \partslide{Part I}{Survey of the energy roofline model}
 
-\begin{frame}[fragile]{Start with one loop}
+\begin{frame}[fragile]{The Time Roofline}
+\begin{columns}[t]
+\column{0.5\textwidth}
 \begin{lstlisting}
 double s = 0;
 for (size_t i = 0; i < N; ++i)
-    s += x[i] * y[i];            // 1 multiply + 1 add per pair
+    s += x[i] * y[i];   // 1 mul + 1 add
 \end{lstlisting}
-\begin{itemize}\setlength{\itemsep}{0.6em}
-  \item Before we time anything: \alert{what work must the machine actually do?}
-  \item Make $N$ large, so both arrays live in DRAM. FP64: each double is 8 bytes.
-\end{itemize}
-\begin{center}
-\begin{tabular}{lll}
+Large $N$, so both arrays live in DRAM (FP64, 8 B each):
+\begin{center}\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{ll}
 \toprule
-quantity & per pair & name \\
+work (2 flops/pair) & $W = 2N$ \\
+DRAM traffic (16 B/pair) & $Q = 16N$ \\
 \midrule
-work & 2 flops & $W = 2N$ \\
-DRAM traffic & 16 bytes & $Q = 16N$ \\
-\midrule
-\textbf{arithmetic intensity} & & $I = W/Q = \tfrac{2N}{16N} = 0.125$ flop/B \\
+\textbf{intensity} $I = W/Q$ & \textbf{0.125} flop/B \\
 \bottomrule
 \end{tabular}
 \end{center}
+\column{0.5\textwidth}
+\textbf{Peak compute} $\pi_{\text{peak}}$ (FMA units always busy):
 \begin{itemize}
-  \item A run time on its own (``it took 32 ms'') says nothing. Good compared to \alert{what}?
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Two reference rates: compute and data supply}
-\textbf{Peak compute} $\pi_{\text{peak}}$: the fastest the FMA units can go when operands are always ready.
-\[
-\pi_{\text{peak}} = \text{cores}\times\text{GHz}\times\text{FMA units}\times\text{SIMD lanes}\times 2\ \tfrac{\text{flop}}{\text{FMA}}
-\]
-\begin{itemize}
-  \item Our CPU: $4\ \text{P-cores}\times4.6\times2\times4\times2 \;+\; 4\ \text{E-cores}\times3.4\times8 \approx 294 + 109 = \mathbf{403}$ GFLOP/s
-  \item A dense FMA kernel actually sustains \textbf{362 GFLOP/s} (90\%).
+  \item cores $\times$ GHz $\times$ FMA units $\times$ SIMD lanes $\times$ 2
+  \item ours: $294\ (\text{P}) + 109\ (\text{E}) \approx 403$ GFLOP/s theoretical, \textbf{362} sustained
 \end{itemize}
 \medskip
-\textbf{Peak bandwidth} $\beta$: bytes per second the memory interface can really sustain.
+\textbf{Peak bandwidth} $\beta$ (memory interface):
 \begin{itemize}
-  \item Measured with a streaming (STREAM-like) kernel on all cores: $\beta \approx \mathbf{40}$ GB/s.
-  \item The interface's paper peak is higher; the \alert{sustained} rate is the practical envelope.
+  \item STREAM-like kernel, all cores: \textbf{40} GB/s sustained
 \end{itemize}
+\end{columns}
 \medskip
-\begin{center}\keyidea{Two machine numbers: one for arithmetic, one for supplying data.}\end{center}
+\begin{center}\keyidea{A run time alone says nothing: compare $W$ and $Q$ against $\pi_{\text{peak}}$ and $\beta$.}\end{center}
+\note{
+P-core peak: 4 cores x 4.6 GHz x 2 FMA units x 4 lanes x 2 = 294 GFLOP/s.
+E-cores: 4 x 3.4 x 8 = 109. A dense FMA kernel sustains 362 (90\%).
+The interface's paper bandwidth is higher; the sustained rate is the practical envelope.
+}
 \end{frame}
 
-\begin{frame}{Two lower bounds on time $\Rightarrow$ the roofline}
-\begin{itemize}
-  \item Arithmetic alone needs $T \ge W/\pi_{\text{peak}} = W\tau_{\text{flop}}$; data movement alone needs $T \ge Q/\beta = Q\tau_{\text{mem}}$.
-  \item If the two \alert{overlap perfectly}, the slower one decides:
-\end{itemize}
-\eqbox{T = \max\left(W\tau_{\text{flop}},\; Q\tau_{\text{mem}}\right)
-\quad\Longrightarrow\quad
-P = \frac{W}{T} = \min\left(\pi_{\text{peak}},\; \beta\cdot I\right)}
-\begin{itemize}\setlength{\itemsep}{0.5em}
-  \item The corner is the \textbf{time balance} (ridge point): \quad $B_\tau = \dfrac{\tau_{\text{mem}}}{\tau_{\text{flop}}} = \dfrac{\pi_{\text{peak}}}{\beta} = \dfrac{362}{40} \approx 9\ \text{flop/B}$
-  \item $I < B_\tau$: \alert{memory-bound}. \quad $I > B_\tau$: \alert{compute-bound}.
-  \item The dot product: $40\ \text{GB/s}\times0.125 = 5$ GFLOP/s at best, i.e.\ 1.4\% of peak, \emph{and that is fine}: no code change can beat the memory roof.
-  \item A ceiling says how fast you \emph{could} go. It does not promise you get there.
-\end{itemize}
-\end{frame}
-
-\begin{frame}{The picture: two limits, take the lower one}
+\begin{frame}{Lower of the Two limits}
 \begin{columns}[c]
-\column{0.6\textwidth}
+\column{0.5\textwidth}
+\eqbox{\begin{aligned}T &= \max\left(W\tau_{\text{flop}},\, Q\tau_{\text{mem}}\right)\\ P &= \min\left(\pi_{\text{peak}},\, \beta I\right)\end{aligned}}
+\begin{itemize}\setlength{\itemsep}{0.45em}
+  \item Max: compute and data transfer \alert{overlap}.
+  \item Ridge (\textbf{time balance}): $B_\tau = \pi_{\text{peak}}/\beta \approx 9$ flop/B
+  \item $I < B_\tau$ memory-bound; $I > B_\tau$ compute-bound.
+  \item Dot product: $40 \times 0.125 = 5$ GFLOP/s at best.
+  \item Faster code moves a point \textbf{up}; only reuse moves it \textbf{right}.
+\end{itemize}
+\column{0.5\textwidth}
 \begin{tikzpicture}
 \begin{loglogaxis}[width=\linewidth,height=6.2cm,log basis x=2,log basis y=2,
   xmin=1/16,xmax=128,ymin=1,ymax=700,
-  xlabel={arithmetic intensity $I$ (flop/B)},ylabel={attainable GFLOP/s},
+  xlabel={intensity $I$ (flop/B, log scale)},ylabel={GFLOP/s (log scale)},
   xtick={0.0625,0.25,1,4,16,64},xticklabels={$\frac1{16}$,$\frac14$,1,4,16,64},
   ytick={1,4,16,64,256},yticklabels={1,4,16,64,256},
   label style={font=\small},tick label style={font=\scriptsize}]
@@ -219,48 +205,19 @@ P = \frac{W}{T} = \min\left(\pi_{\text{peak}},\; \beta\cdot I\right)}
 \node[font=\scriptsize,anchor=west] at (axis cs:0.14,4) {dot product};
 \end{loglogaxis}
 \end{tikzpicture}
-\column{0.4\textwidth}
-\begin{itemize}\setlength{\itemsep}{0.7em}
-  \item Log--log axes: the memory roof is a 45$^\circ$ line.
-  \item The roofline has a \alert{sharp corner} at $B_\tau$.
-  \item Making the loop faster moves a point \textbf{up}; only reducing traffic (reuse) moves it \textbf{right}.
-\end{itemize}
 \end{columns}
+\note{
+tau\_flop = 1/pi\_peak, tau\_mem = 1/beta. A ceiling says how fast you could go, not that you get there.
+On log-log axes the memory roof is a 45-degree line.\\
+Kitchen analogy (say orally): chef = FMA units, delivery van = DRAM, dishes per crate = intensity.
+Dishes/hour = min(chef rate, van rate x dishes per crate).\\
+Every cache boundary (DRAM, L3, L2, L1) has its own traffic Q and so its own intensity;
+blocking matmul with a b x b tile gives I\_mem about b/8. The energy model does the same with
+energy per byte per level (paper 2).
+}
 \end{frame}
 
-\begin{frame}{Analogy: a kitchen with one chef and one delivery van}
-\begin{center}
-\begin{tabular}{p{0.36\linewidth}p{0.52\linewidth}}
-\toprule
-\textbf{Kitchen} & \textbf{CPU} \\
-\midrule
-chef cooking dishes & FMA units doing flops ($\pi_{\text{peak}}$) \\
-van bringing ingredient crates & DRAM supplying bytes ($\beta$) \\
-dishes per crate & arithmetic intensity $I$ \\
-chef cooks \emph{while} the van drives & compute and data transfer \alert{overlap} \\
-\bottomrule
-\end{tabular}
-\end{center}
-\begin{itemize}\setlength{\itemsep}{0.6em}
-  \item Dishes per hour $= \min(\text{chef's rate},\ \text{van's rate}\times\text{dishes per crate})$: exactly the roofline.
-  \item Salad bar (few dishes per crate): waiting on the van $\Rightarrow$ memory-bound. A faster chef does nothing.
-  \item Slow-cooked banquet (many dishes per crate): the chef is the bottleneck $\Rightarrow$ compute-bound.
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Every boundary has its own intensity}
-\begin{itemize}\setlength{\itemsep}{0.7em}
-  \item Data crosses several interfaces on its way to the core: DRAM $\to$ L3 $\to$ L2 $\to$ L1 $\to$ registers.
-  \item $W$ is the same at every level, but the traffic $Q_\ell$ is not, so $I_\ell = W/Q_\ell$ differs:
-  \[ P \le \min\left(\pi_{\text{peak}},\ \beta_{L1} I_{L1},\ \beta_{L2} I_{L2},\ \beta_{L3} I_{L3},\ \beta_{\text{mem}} I_{\text{mem}}\right) \]
-  \item Caches cut the traffic \emph{further out}: blocking with a $b\times b$ tile reuses each loaded value $\approx b$ times, so for matrix multiply
-  \[ Q_{\text{mem}} \approx \frac{16n^3}{b} \quad\Rightarrow\quad I_{\text{mem}} \approx \frac{b}{8}. \]
-  \item A kernel is not ``memory-bound''; it is bound \alert{at a particular boundary}.
-  \item The energy model will do the same thing with \alert{energy per byte} at each level (paper 2).
-\end{itemize}
-\end{frame}
-
-\begin{frame}{From time to energy: the bill does not overlap}
+\begin{frame}{Energy does not overlap}
 \begin{itemize}
   \item Time overlaps, so it is a \textbf{max}. Energy is paid for every operation, so it is a \textbf{sum}:
 \end{itemize}
@@ -290,7 +247,7 @@ Ignore $\pi_0$ for a moment. Energy efficiency (flop/J):
 \begin{tikzpicture}
 \begin{semilogxaxis}[width=\linewidth,height=5.6cm,log basis x=2,
   xmin=1/16,xmax=256,ymin=0,ymax=1.08,
-  xlabel={$I$ (flop/B)},ylabel={fraction of peak},
+  xlabel={$I$ (flop/B, log scale)},ylabel={fraction of peak (linear)},
   xtick={0.0625,0.25,1,4,16,64,256},xticklabels={$\frac1{16}$,$\frac14$,1,4,16,64,256},
   ytick={0,0.5,1},
   legend style={font=\scriptsize,at={(0.97,0.04)},anchor=south east},
@@ -305,6 +262,11 @@ Ignore $\pi_0$ for a moment. Energy efficiency (flop/J):
 \end{tikzpicture}
 {\scriptsize\centering illustrative, with $B_\tau = B_\varepsilon = 4$\par}
 \end{columns}
+\note{
+Beware: x-axis is logarithmic, y-axis linear. Because x is log scale, the time curve min(1, I/B\_tau) is a straight line on log-log axes
+but bends here (y is linear). The energy curve reaches 0.5 exactly at I = B\_eps and keeps
+creeping toward 1: at I = 4 B\_eps it is only 0.8.
+}
 \end{frame}
 
 \begin{frame}{Adding constant power $\pi_0$}
@@ -321,6 +283,13 @@ Ignore $\pi_0$ for a moment. Energy efficiency (flop/J):
   \item The \textbf{powerline} $P = E/T$ peaks at $I = B_\tau$, where flops and bytes both run flat out:
   \[ P_{\max} = \pi_{\text{peak}}\,\varepsilon_{\text{flop}} + \beta\,\varepsilon_{\text{mem}} + \pi_0 \]
 \end{itemize}
+\note{
+Derivation: when memory-bound, T = Q tau\_mem, so pi0 T = W eps0 (B\_tau / I).
+When compute-bound, T = W tau\_flop, so pi0 T = W eps0. Collecting terms gives the boxed form.
+Intuition: constant power is paid per second, so slow (memory-bound) runs pay more of it per flop;
+that extra cost appears as the max(0, B\_tau - I) term.
+Solving I = B\_hat(I) when B\_hat < B\_tau: B\_hat = (eta B\_eps + (1-eta) B\_tau)/(2-eta).
+}
 \end{frame}
 
 \begin{frame}{Balance gap or race-to-halt?}
@@ -334,80 +303,77 @@ Compare the two balance points:
   \begin{itemize}
     \item Run as fast as possible, then idle.
   \end{itemize}
-  \item Paper 1, Intel i7-950 (double precision): $B_\tau \approx 2.1 > \hat B_\varepsilon \approx 1.1$ $\Rightarrow$ race-to-halt, because $\pi_0 = 122$\,W was large.
+  \item Paper 1, Intel i7-950 (double precision, vendor peaks 53.3 GFLOP/s and 25.6 GB/s): $B_\tau \approx 2.1 > \hat B_\varepsilon \approx 1.1$ $\Rightarrow$ race-to-halt, because $\pi_0 = 122$\,W was large.
   \item Paper 1's warning: if constant power shrinks in future chips, the gap could \emph{open}.
 \end{itemize}
 \analogy{With high rent ($\pi_0$), the cheapest way to serve a fixed number of dishes is to cook as fast as you can and lock up early. With near-zero rent, it pays to slow down and buy fewer crates.}
+\note{
+Why "within 2x": for I >= B\_tau > B\_hat, efficiency = peak / (1 + B\_hat/I) >= peak/2.\\
+Paper 1 computes B\_tau from the vendor peaks (53.3/25.6 = 2.08). Its benchmark sustained
+49.7 GFLOP/s and 18.9 GB/s, which would give 2.6; same verdict either way.
+}
 \end{frame}
 
-\begin{frame}{Extensions from paper 2 (12 platforms)}
-\begin{enumerate}\setlength{\itemsep}{0.7em}
+\begin{frame}{Extensions from paper 2}
+{\small Paper 2 measures \textbf{12 platforms} (9 systems; the CPU and GPU halves of 3 hybrid chips counted separately): desktop and mobile x86 CPUs, Intel and AMD integrated GPUs, NVIDIA GTX 580 / 680 / Titan, Xeon Phi, and ARM Cortex-A9 / A15 boards with a Mali GPU.\par}
+\begin{enumerate}\setlength{\itemsep}{0.6em}
   \item \textbf{Power cap.} Only $\Delta\pi$ watts above $\pi_0$ are available, so operations must slow down when they would draw more:
   \[ T = \max\left(W\tau_{\text{flop}},\; Q\tau_{\text{mem}},\; \frac{W\varepsilon_{\text{flop}} + Q\varepsilon_{\text{mem}}}{\Delta\pi}\right) \]
   The powerline flattens at $\pi_0 + \Delta\pi$ and the roofline corner rounds off.
   \item \textbf{Cache-level energy.} Working sets sized to fit L1, L2, L3 give \emph{inclusive} costs
-  \[ \varepsilon_{L1} < \varepsilon_{L2} < \varepsilon_{L3} < \varepsilon_{\text{mem}} \]
+  $\varepsilon_{L1} < \varepsilon_{L2} < \varepsilon_{L3} < \varepsilon_{\text{mem}}$
   \item \textbf{Random access} (pointer chasing) costs $>10\times$ the streaming energy per byte.
   \item \textbf{Constant power dominates}: $\pi_0 > 50\%$ of peak power on 7 of 12 platforms; within one platform power varies only $\approx 0.65$--$1.15\times$.
 \end{enumerate}
+\note{
+Systems in paper 2 Table I: Core i7-950 (Nehalem desktop); Intel NUC (i3-3217U CPU + HD 4000 GPU);
+AMD APU E2-1800 (Bobcat CPU + HD 7340 GPU); GTX 580 (Fermi); GTX 680 and GTX Titan (Kepler);
+Xeon Phi 5110P (KNC); PandaBoard ES (Cortex-A9); Arndale (Exynos 5: Cortex-A15 CPU + Mali T-604 GPU).
+For the 4 discrete cards they measure only the card.
+}
 \end{frame}
 
-\begin{frame}{The model's assumptions, as analogies (1/2)}
+\begin{frame}{The model's assumptions}
 \renewcommand{\arraystretch}{1.25}
-\begin{tabular}{L{0.24\linewidth}L{0.42\linewidth}L{0.26\linewidth}}
+\small
+\begin{tabular}{L{0.27\linewidth}L{0.33\linewidth}L{0.32\linewidth}}
 \toprule
-\textbf{Assumption} & \textbf{Analogy} & \textbf{Where it can break} \\
+\textbf{Assumption} & \textbf{In kitchen terms} & \textbf{Where it can break} \\
 \midrule
-Perfect overlap ($T = \max$) &
-The chef never waits for the van, and the van never waits for the chef. &
-Near the ridge both are busy and get in each other's way. \\
-Fixed cost per operation ($\varepsilon$ constant) &
-A car's fuel per km is the same at any speed. In reality, 140 km/h burns far more per km than 80 km/h. &
-Turbo / DVFS changes $V$ and $f$, so $\varepsilon$ changes. \\
-Constant power $\pi_0$ &
-Rent and lights: paid per hour, whatever is being cooked. &
-$\pi_0$ is fitted, not measured: it is not idle power. \\
-\bottomrule
-\end{tabular}
-\end{frame}
-
-\begin{frame}{The model's assumptions, as analogies (2/2)}
-\small\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{L{0.24\linewidth}L{0.42\linewidth}L{0.26\linewidth}}
-\toprule
-\textbf{Assumption} & \textbf{Analogy} & \textbf{Where it can break} \\
-\midrule
-Only DRAM traffic costs energy ($Q$) &
-Counting only trips to the warehouse and ignoring trips to the fridge and the pantry (the caches). &
-Kernels with heavy cache reuse, e.g.\ matmul. \\
-One homogeneous machine &
-Every cook is identical. Our kitchen has 4 senior chefs (P-cores), 4 juniors (E-cores), and pairs sharing one stove (SMT). &
-Thread scaling on a hybrid CPU. \\
-Unlimited power &
-Every burner can be on at once; the fuse never trips. &
-Laptop power limits (PL1/PL2) and thermal throttling. \\
+Perfect overlap ($T = \max$) & chef and van never wait for each other & near the ridge, both busy \\
+Fixed cost per operation & same fuel per km at any speed & turbo / DVFS changes $V$ and $f$ \\
+Constant power $\pi_0$ & rent per hour, whatever is cooked & fitted, not idle power \\
+Only DRAM traffic costs energy & count only warehouse trips, not the fridge & heavy cache reuse (matmul) \\
+One homogeneous machine & every cook is identical & hybrid P/E cores, SMT \\
+Unlimited power & the fuse never trips & laptop limits, throttling \\
 \bottomrule
 \end{tabular}
 \medskip
 \begin{center}\keyidea{Part III tests each of these on real hardware.}\end{center}
+\note{
+Fuel analogy: 140 km/h burns far more fuel per km than 80 km/h, just as turbo raises energy per op.
+Our kitchen: 4 senior chefs (P-cores), 4 juniors (E-cores), pairs sharing one stove (SMT).
+Laptop limits: PL1/PL2 power limits and thermal throttling.
+}
 \end{frame}
 
 % =====================================================================
 \partslide{Part II}{Experimental setup}
 
-\begin{frame}{The machine: HP Victus 15, Intel Core i5-13420H}
+\begin{frame}{The machine and how we measure energy}
 \begin{columns}[t]
 \column{0.5\textwidth}
-\begin{itemize}\setlength{\itemsep}{0.5em}
+\textbf{HP Victus 15, Intel Core i5-13420H}
+\begin{itemize}\setlength{\itemsep}{0.4em}
   \item \textbf{Hybrid} CPU (Raptor Lake-H):
   \begin{itemize}
     \item 4 P-cores, 2-way SMT, up to 4.6 GHz
     \item 4 E-cores, no SMT, up to 3.4 GHz
   \end{itemize}
   \item AVX2 + FMA (4 FP64 lanes), no AVX-512
-  \item Caches: L1d 48 KB / 32 KB per core, L2 7 MB total, L3 12 MB shared
+  \item L1d 48 / 32 KB per core, L2 7 MB, L3 12 MB shared
   \item 15 GB DDR, 2 memory controllers
-  \item Linux Mint 22, gcc 13.3, \texttt{-O3 -march=native -fopenmp}
+  \item Power limits: PL1 = 45 W (56 s), PL2 = 90 W
 \end{itemize}
 \column{0.5\textwidth}
 \begin{center}
@@ -424,22 +390,19 @@ DRAM bandwidth & 40.1 & 36.4 \\
 \end{tabular}
 \\[0.3em]{\scriptsize GFLOP/s and GB/s}
 \end{center}
+\textbf{Energy:} Intel RAPL package counter, read before and after each run: $E = \Delta E_{\text{pkg}}$.
 \begin{itemize}
-  \item AC power, \emph{performance} profile
-  \item Power limits: PL1 = 45 W (56 s), PL2 = 90 W
+  \item \alert{Package only}: no DRAM domain on this CPU.
+  \item Runs $\ge 1$ s, 3 repeats, median.
 \end{itemize}
 \end{columns}
-\end{frame}
-
-\begin{frame}{Measuring energy: RAPL}
-\begin{itemize}\setlength{\itemsep}{0.6em}
-  \item Intel's \textbf{RAPL} counters (\texttt{/sys/class/powercap/intel-rapl:0}) report cumulative package energy. We read them around the timed region:
-  \[ E = E_{\text{pkg}}(t_{\text{end}}) - E_{\text{pkg}}(t_{\text{start}}), \qquad P = E/T \]
-  \item \alert{Package only}: this CPU has no DRAM domain, so DRAM device energy is \emph{excluded}. (The papers measured the whole system at the power supply.)
-  \item RAPL updates about every 1 ms $\Rightarrow$ every run lasts \textbf{$\ge 1$ s} (quantisation error $< 0.1\%$).
-  \item Every configuration is repeated \textbf{3 times}; we use the \textbf{median}.
-  \item Idle package power: 2.7--2.9 W.
-\end{itemize}
+\note{
+RAPL = Running Average Power Limit, /sys/class/powercap/intel-rapl:0, cumulative energy counter.
+It updates about every 1 ms, so a run of at least 1 s keeps quantisation error below 0.1\%.
+DRAM device energy is excluded; the papers measured the whole system at the power supply,
+so our eps\_mem is smaller than theirs would be (see the sensitivity slide).
+Idle package power 2.7--2.9 W. AC power, performance profile. gcc 13.3, -O3 -march=native -fopenmp.
+}
 \end{frame}
 
 \begin{frame}[fragile]{The synthetic intensity kernel}
@@ -452,18 +415,25 @@ for (i = lo; i < hi; i += BLK) {
   for (k = 0; k < K; k++)                    // K FMAs
     for (j = 0; j < BLK; j++)
       v[j] = v[j] * a + b;                   // 2 flops
-  for (j = 0; j < BLK; j++) acc[j] += v[j];
+  for (j = 0; j < BLK; j++) acc[j] += v[j]; // +1 add
 }
 \end{lstlisting}
 \column{0.45\textwidth}
-Per element: one 8-byte load and $K$ FMAs.
-\eqbox{W = 2K,\quad Q = 8\ \text{B} \;\Rightarrow\; I = \frac{K}{4}}
+Per element: one 8-byte load, $K$ FMAs and one accumulate.
+\eqbox{W = 2K + 1 \approx 2K,\quad Q = 8\ \text{B} \;\Rightarrow\; I \approx \frac{K}{4}}
 \begin{itemize}
   \item $K = 1 \ldots 512 \Rightarrow I = 0.25 \ldots 128$
+  \item The accumulate add is not counted: $W$ is low by $1/(2K)$, i.e.\ $<7\%$ for $K \ge 8$
   \item 8 independent SIMD chains (32 doubles) per thread keep the FMA pipes full
   \item Working-set size selects \alert{where the data lives}: L1, L2, L3 or DRAM
 \end{itemize}
 \end{columns}
+\note{
+Each element: load x[i] once (8 bytes from wherever the array lives), apply K dependent FMAs in
+registers (each FMA = multiply + add = 2 flops), then add into acc. Varying K changes the work
+per byte without changing the traffic, so we can sweep intensity. Independent chains hide the
+4-cycle FMA latency. The analysis counts W = 2K (as the slide says): it matters only at K = 1, 2.
+}
 \end{frame}
 
 \begin{frame}{Real kernels, and measuring their traffic $Q$}
@@ -478,12 +448,21 @@ matmul tiled & same, tile $b \in \{32,64,128\}$ & $2n^3$ & $16n^3/b + 24n^2$ \\
 \bottomrule
 \end{tabular}
 \end{center}
-\begin{itemize}\setlength{\itemsep}{0.5em}
+\begin{itemize}\setlength{\itemsep}{0.45em}
   \item Analytic $Q$ is only an estimate, so we \alert{measured} it with the memory-controller counters (\texttt{uncore\_imc}).
   \item Two runs ($1$ and $R$ repetitions) are differenced to cancel set-up, and background traffic is subtracted:
   \[ Q_{\text{rep}} = \frac{B_R - B_1 - r_{\text{idle}}\,(t_R - t_1)}{R-1} \]
-  \item Naive matmul: the measured $Q$ is \textbf{5$\times$ lower} than the estimate (threads share $B$ through L3), so $I = 1.28$, not $0.25$.
+  \item Naive matmul: measured $Q$ is \textbf{5$\times$ lower} than the estimate, so $I = 1.28$, not $0.25$: threads working on neighbouring rows share each row of $B$ through the L3.
+  \item Still low, because there is no blocking: $B$ (32 MB) does not fit in L3 (12 MB), so it is streamed from DRAM again for every row of $A$.
 \end{itemize}
+\note{
+Hierarchical roofline view: the work W is fixed, but Q depends on which boundary you count.
+Naive i-k-j: for each row i, loop k over A[i][k] and stream row k of B into row i of C.
+One full pass over B (n*n*8 = 32 MB) per row of A gives 8 n\^3 bytes; each B element fetched is used
+for one FMA (2 flops) per thread, hence I = 2/8 = 0.25 on paper. With 8 threads walking B in near
+lockstep, one DRAM fetch serves several threads from the shared L3 (about 5x here) -> I = 1.28.
+Tiling with b x b blocks reuses each loaded value about b times -> I about b/8 (19 at b = 128).
+}
 \end{frame}
 
 \begin{frame}{Four experiments}
@@ -505,7 +484,7 @@ matmul tiled & same, tile $b \in \{32,64,128\}$ & $2n^3$ & $16n^3/b + 24n^2$ \\
 \end{itemize}
 \end{frame}
 
-\begin{frame}{Method: making the measurements trustworthy}
+\begin{frame}{Methods of making the measurements consistent}
 \begin{itemize}\setlength{\itemsep}{0.45em}
   \item \textbf{Pinning:} \texttt{OMP\_PROC\_BIND=close}. 1--4 threads use P-cores, 6--8 add E-cores, 12 adds SMT.
   \item \textbf{Hybrid load balancing:} an equal split made 8 threads slower than 4 P-cores (E-cores lag behind). Each thread now gets a slice proportional to its measured speed (P:E $\approx$ 1.43 : 0.58).
@@ -519,6 +498,16 @@ matmul tiled & same, tile $b \in \{32,64,128\}$ & $2n^3$ & $16n^3/b + 24n^2$ \\
   \]
   \item Tested on synthetic data: the fit recovers the planted constants.
 \end{itemize}
+\note{
+Throttle detector (rapl.h): during each timed run a monitor thread samples the package temperature
+(x86\_pkg\_temp) and the RAPL PL1 limit every 50 ms; the kernel's thermal\_throttle counters
+(core/package throttle event counts and package\_throttle\_total\_time\_ms) are read before and after.
+A run is "throttled" if PL1 was lowered or the package was thermally throttled for more than 2\%
+of the run.\\
+Fit: E/W = eps\_flop * 1 + eps\_mem * (Q/W) + pi0 * (T/W) is linear in the three unknowns,
+one row per intensity point; non-negative because negative energies are unphysical.
+The synthetic test (make\_fake\_data.py) plants known constants plus noise and checks the fit returns them.
+}
 \end{frame}
 
 % =====================================================================
@@ -531,8 +520,8 @@ matmul tiled & same, tile $b \in \{32,64,128\}$ & $2n^3$ & $16n^3/b + 24n^2$ \\
 \toprule
  & turbo on (run 1) & turbo on (run 2) & turbo off & i7-950 (paper 1) \\
 \midrule
-peak GFLOP/s & 361.7 & 367.7 & 165.0 & 49.7 \\
-bandwidth GB/s & 40.1 & 40.0 & 36.4 & 18.9 \\
+peak GFLOP/s & 361.7 & 367.7 & 165.0 & 53.3$^\dagger$ \\
+bandwidth GB/s & 40.1 & 40.0 & 36.4 & 25.6$^\dagger$ \\
 $\varepsilon_{\text{flop}}$ (pJ/flop) & 99.8 & 100.8 & 34.9 & 670 \\
 $\varepsilon_{\text{mem}}$ (pJ/B) & 641 & 627 & 219 & 795 \\
 $\pi_0$ (W) & 23.2 & 23.6 & 7.9 & 122 \\
@@ -546,6 +535,7 @@ energy error, median / max & 1.7\% / 4.9\% & 1.9\% / 5.1\% & 1.6\% / 7.2\% & -- 
 \bottomrule
 \end{tabular}
 \end{center}
+{\scriptsize $^\dagger$ vendor peaks, which paper 1 uses for $B_\tau$ (its benchmark sustained 49.7 GFLOP/s and 18.9 GB/s). Our columns use sustained values.\par}
 \begin{itemize}
   \item Five numbers predict energy within \textbf{2\%} (median) over a $500\times$ range of intensity. Run 2 agrees within 3.3\%.
 \end{itemize}
@@ -562,28 +552,34 @@ energy error, median / max & 1.7\% / 4.9\% & 1.9\% / 5.1\% & 1.6\% / 7.2\% & -- 
 \end{itemize}
 \end{frame}
 
-\begin{frame}{Does the model fit? Model vs measured}
+\begin{frame}{Model vs measured}
 \begin{center}
-\includegraphics[width=0.78\linewidth]{turbo_on/fig9_model_fit.png}
+\includegraphics[width=0.64\linewidth]{turbo_on/fig9_model_fit.png}
 \end{center}
 \begin{itemize}
   \item Energy: median error \textbf{1.7\%}, max 4.9\%. Time: median 1.3\%, max 15.3\% (near the ridge, where overlap is not perfect).
-  \item Matmul uses 1.4--2.4$\times$ \emph{more} energy than predicted: its L1/L2 traffic is not in $Q$.
+  \item Matmul: even with its \emph{measured} time plugged in, the model is 1.4--2.4$\times$ short on energy. The missing part is cache traffic (L1/L2/L3), which $Q$ (DRAM only) does not count.
 \end{itemize}
+\note{
+Why plug in the measured time: the roofline time is a lower bound, and matmul runs well below it,
+so using model time would also miss constant energy pi0 T. With T measured, the remaining gap
+(29--58\% under-prediction) is energy the model has no term for: on-chip data movement.
+Triad, which does no cache reuse, is predicted within 2--3\% the same way.
+}
 \end{frame}
 
-\begin{frame}{Verdict: race-to-halt holds}
+\begin{frame}{The Result}
 Plugging in the turbo-on constants:
 \begin{align*}
 \varepsilon_0 &= \pi_0/\pi_{\text{peak}} = 23.2\ \text{W} / 361.7\ \text{GFLOP/s} = 64\ \text{pJ} \\
 \eta_{\text{flop}} &= 99.8 / (99.8 + 64) = 0.61 \\
 \hat B_\varepsilon &= \frac{\eta B_\varepsilon + (1-\eta)B_\tau}{2-\eta} = \frac{0.61 \times 6.43 + 0.39 \times 9.03}{1.39} = 5.35
 \end{align*}
-\eqbox{B_\tau = 9.03 \;>\; \hat B_\varepsilon = 5.35 \quad\Rightarrow\quad \text{race-to-halt}}
 \begin{itemize}\setlength{\itemsep}{0.4em}
-  \item Turbo off gives the same verdict: $4.53 > 3.34$.
-  \item At a fixed clock, \alert{faster code is greener code}: at $I = 16$ the kernel already reaches 4.9 of the 6.1 GFLOP/J peak.
+  \item Turbo on: $B_\tau = 9.03 > \hat B_\varepsilon = 5.35$. \quad Turbo off: $4.53 > 3.34$.
+  \item At $I = 16$ the kernel already reaches 4.9 of the 6.1 GFLOP/J peak.
 \end{itemize}
+\eqbox{B_\tau > \hat B_\varepsilon \quad\Rightarrow\quad \text{race-to-halt holds: at a fixed clock, faster code is greener code}}
 \end{frame}
 
 \begin{frame}{The balance gap has narrowed since 2013}
@@ -599,24 +595,37 @@ Plugging in the turbo-on constants:
 \includegraphics[width=\linewidth]{turbo_on/fig8_energy_breakdown.png}
 {\scriptsize\centering Constant energy $\pi_0 T$ is 35--47\% of the total at every intensity.\par}
 \end{columns}
+\note{
+Gap in flop vs byte energy: flop energy fell with process scaling (45 nm -> Intel 7) and wider SIMD,
+but moving a byte off-chip still costs about the same wire and I/O energy.
+If pi0 were zero, turbo off would have a balance gap between I = 4.5 and 6.3.
+}
 \end{frame}
 
-\begin{frame}{Power cap: the laptop cannot deliver what the model asks}
+\begin{frame}{Power Cap}
 \begin{columns}[c]
 \column{0.5\textwidth}
 \begin{itemize}\setlength{\itemsep}{0.5em}
   \item The uncapped powerline at $B_\tau$:
   \[ P_{\max} = 36.1 + 25.7 + 23.2 \approx \mathbf{85\ W} \]
   \item The laptop never drew more than \textbf{67 W} (package at 95--98\,$^\circ$C).
-  \item Capped model ($\Delta\pi = 44$ W): power error max 20\% $\to$ 5.5\%.
+  \item Paper 2's capped model, with the cap set to what we measured, $\pi_0 + \Delta\pi = 23 + 44 = 67$ W: worst-case power error falls from 20\% to 5.5\%.
   \item But it \alert{over-predicts} the slowdown: the CPU meets the cap by lowering $f$ and $V$, which makes each operation \emph{cheaper}.
 \end{itemize}
 \column{0.5\textwidth}
 \includegraphics[width=\linewidth]{turbo_on/fig3_powerline.png}
 \end{columns}
+\note{
+85 W = pi\_peak eps\_flop (361.7 G x 99.8 pJ = 36.1 W) + beta eps\_mem (40.1 G x 641 pJ = 25.7 W) + pi0.
+PL1 = 45 W is a 56 s running average, so our ~1 s runs may draw up to PL2 = 90 W; the chip stops near 67 W
+instead because it reaches 95--98 C (thermal limit, close to TjMax 100 C), not because of PL2.
+The 20\% power error is at points near B\_tau where the uncapped model asks for 85 W.
+Capped model assumes energy per op stays fixed, so it must stretch time to stay under the cap;
+in reality DVFS lowers V, so each op is cheaper and less slowdown is needed.
+}
 \end{frame}
 
-\begin{frame}{Data reuse: closer data, cheaper bytes}
+\begin{frame}{Data Reuse}
 \begin{center}
 \includegraphics[width=0.72\linewidth]{turbo_off/fig4_data_reuse.png}
 \end{center}
@@ -625,20 +634,23 @@ Plugging in the turbo-on constants:
 \toprule
 turbo off & L1 & L2 & L3 & DRAM \\
 \midrule
-pJ/B (inclusive) & 62 & 71 & 96 & 219 \\
-relative to DRAM & 0.28 & 0.32 & 0.44 & 1 \\
+pJ/B  & 62 & 71 & 96 & 219 \\
 \bottomrule
 \end{tabular}
 \end{center}
+\note{
+Inclusive: a byte read from L2 also pays for passing through L1, so these are upper bounds per level.
+Turbo off is shown because none of its runs throttled; in turbo on, several L2/L3 points did.
+}
 \end{frame}
 
 \begin{frame}{Data reuse in a real kernel: tiling}
 \begin{center}
-\includegraphics[width=0.85\linewidth]{turbo_on/fig7_matmul_reuse.png}
+\includegraphics[width=0.85\linewidth]{turbo_off/fig7_matmul_reuse.png}
 \end{center}
 \begin{itemize}
-  \item 128-wide tiles raise DRAM intensity from 1.3 to 19 flop/B: \textbf{3.5$\times$} faster, \textbf{2.9$\times$} less energy.
-  \item Energy efficiency gain: \textbf{2.9$\times$} (turbo on), \textbf{2.2$\times$} (turbo off). Faster \emph{and} greener: tiling removes DRAM traffic, the costly part of both.
+  \item 128-wide tiles raise DRAM intensity from 1.1 to 18 flop/B: \textbf{2.2$\times$} faster \emph{and} \textbf{2.2$\times$} less energy. Tiling removes DRAM traffic, the costly part of both.
+  \item Turbo off shown: none of these runs throttled. With turbo on, b = 64 and 128 throttled on every repeat (lower clock flatters efficiency), so we do not quote that gain.
 \end{itemize}
 \end{frame}
 
@@ -676,7 +688,7 @@ $I$ & fastest & greenest \\
 \end{itemize}
 \end{frame}
 
-\begin{frame}{Why turbo off wins, and what the model misses}
+\begin{frame}{Why turbo off wins}
 \begin{itemize}\setlength{\itemsep}{0.5em}
   \item All three energy constants fall by about $3\times$ at base clock:
   \[ \varepsilon_{\text{flop}}\ 100 \to 35\ \text{pJ},\qquad \varepsilon_{\text{mem}}\ 641 \to 219\ \text{pJ/B},\qquad \pi_0\ 23.2 \to 7.9\ \text{W} \]
@@ -689,7 +701,7 @@ $I$ & fastest & greenest \\
 \analogy{The model is right that, on a toll road charged per minute, you should not dawdle. But it assumes a fixed fuel cost per km. Driving at 140 km/h costs so much more fuel per km that cruising at 80 km/h wins overall.}
 \end{frame}
 
-\begin{frame}{Sensitivity: the DRAM energy we could not measure}
+\begin{frame}{Sensitivity}
 \begin{itemize}
   \item Both cases of $\hat B_\varepsilon$ reduce to one condition:
   \eqbox{\text{race-to-halt} \iff \varepsilon_{\text{mem}} < B_\tau(\varepsilon_{\text{flop}} + \varepsilon_0)}
@@ -704,27 +716,39 @@ $I$ & fastest & greenest \\
 \column{0.58\textwidth}
 \includegraphics[width=\linewidth]{comparison/dram_sensitivity.png}
 \end{columns}
+\note{
+RAPL measures the package only, so the true eps\_mem = 641 (or 219) + DRAM device energy per byte.
+The plot adds a hypothetical DRAM energy to eps\_mem and recomputes B\_hat; the threshold is where
+B\_hat crosses B\_tau, i.e. where the model would stop predicting race-to-halt.
+}
 \end{frame}
 
-\begin{frame}{Critique: the assumptions, revisited with our data}
-\renewcommand{\arraystretch}{1.15}
-\small
-\begin{tabular}{L{0.30\linewidth}L{0.62\linewidth}}
+\begin{frame}{Our Findings}
+\renewcommand{\arraystretch}{1.05}
+\footnotesize
+\begin{tabular}{L{0.22\linewidth}L{0.42\linewidth}L{0.30\linewidth}}
 \toprule
-\textbf{Assumption (analogy)} & \textbf{What we measured} \\
+\textbf{Assumption} & \textbf{What we measured} & \textbf{Verdict} \\
 \midrule
-Perfect overlap (chef and van) & points near $B_\tau$ sit 14--19\% below the roof \\
-Fixed cost per op (fuel per km) & turbo changes all three constants by $3\times$; the biggest energy lever \\
-Constant power (rent) & $\pi_0 = 8\times$ idle; still 35--47\% of all energy \\
-Only DRAM bytes (warehouse trips) & matmul uses 1.4--2.4$\times$ more energy than predicted \\
-Homogeneous machine (identical cooks) & E-cores and SMT bend the thread curves \\
-Unlimited power (no fuse) & model wants 85 W, chip gives 67 W; 12--16\% of turbo-on runs throttled \\
+Only DRAM bytes cost energy & matmul uses 1.4--2.4$\times$ more energy than predicted & \alert{breaks} for cache-heavy code \\
+Unlimited power & model wants 85 W, chip gives 67 W; 12--16\% of turbo-on runs throttled & \alert{breaks} on laptops \\
+Perfect overlap & points near $B_\tau$ sit 14--19\% below the roof & mild, near the ridge only \\
+Constant power $\pi_0$ & $\pi_0 = 8\times$ idle; 35--47\% of all energy & holds, but $\pi_0$ is ``awake'' power \\
+\midrule
+Fixed cost per op & turbo changes all three constants by $3\times$ & out of scope: one fit per DVFS state \\
+Homogeneous cores & E-cores and SMT bend the thread curves & out of scope \\
 \bottomrule
 \end{tabular}
-\medskip
+\smallskip
 \begin{itemize}
   \item \textbf{Strengths:} few parameters, $<2\%$ energy error, algorithm-centred ($W$, $Q$, $I$), explains race-to-halt, extends cleanly.
 \end{itemize}
+\note{
+Top four: real prediction errors on our data. Bottom two are not flaws in the model as stated:
+paper 1 fits constants per platform at a fixed operating point and never claims they carry across DVFS
+states, and it models one algorithm on one machine without a thread count. They are limits of scope,
+but the DVFS one is where the biggest energy lever (2--3x) sits, so the model cannot pick the clock for you.
+}
 \end{frame}
 
 \begin{frame}{Conclusions}
@@ -732,7 +756,7 @@ Unlimited power (no fuse) & model wants 85 W, chip gives 67 W; 12--16\% of turbo
   \item The energy roofline fits this hybrid laptop CPU: median energy error \textbf{1.7\%}, time \textbf{1.3\%}; a repeat run agrees within 3\%.
   \item Race-to-halt holds within each setting: $B_\tau > \hat B_\varepsilon$ (9.03 $>$ 5.35 turbo on, 4.53 $>$ 3.34 turbo off).
   \item Flops are $7\times$ cheaper than in 2013; bytes are not. $B_\varepsilon$ has caught up with $B_\tau$, and only constant power keeps race-to-halt valid.
-  \item Data reuse improves time and energy together: L1 $<$ L2 $<$ L3 $<$ DRAM; tiling gives 2.2--2.9$\times$ GFLOP/J.
+  \item Data reuse improves time and energy together: L1 $<$ L2 $<$ L3 $<$ DRAM; tiling gives 2.2$\times$ GFLOP/J.
   \item Memory-bound code is most energy-efficient with \emph{fewer} threads (2 at $I = 0.25$).
   \item \textbf{Answer:} \alert{yes, faster is greener, but only at a fixed frequency.} Turbo off is 2--3$\times$ more efficient. Choosing the DVFS state matters most, and the model cannot make that choice.
 \end{enumerate}
@@ -742,8 +766,8 @@ Unlimited power (no fuse) & model wants 85 W, chip gives 67 W; 12--16\% of turbo
 \begin{itemize}\setlength{\itemsep}{0.9em}
   \item J.\,W. Choi, D. Bedard, R. Fowler, R. Vuduc, ``A roofline model of energy,'' \emph{IEEE IPDPS}, 2013.
   \item J.\,W. Choi, M. Dukhan, X. Liu, R. Vuduc, ``Algorithmic time, energy, and power on candidate HPC compute building blocks,'' \emph{IEEE IPDPS}, 2014.
-  \item S. Williams, A. Waterman, D. Patterson, ``Roofline: an insightful visual performance model for multicore architectures,'' \emph{Commun. ACM} 52(4), 2009.
-  \item Course lecture 14, ``Roofline analysis, and the architect's area budget,'' Advanced Computer Architecture, Monsoon 2026.
+  
+  \item Advanced Computer Architecture course, lecture on roofline analysis (Lecture 14).
 \end{itemize}
 \end{frame}
 
